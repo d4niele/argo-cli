@@ -322,6 +322,35 @@ class TestRicevimenti(unittest.TestCase):
             ],
         )
 
+    def test_disponibili_esclude_docenti_gia_prenotati(self):
+        verdi = Docente(pk="D2", des_nome="Luca", des_cognome="Verdi")
+        bianchi = Docente(des_nome="Sara", des_cognome="Bianchi")
+        prenotazioni = [
+            # Colloquio con Rossi il 07-10 (docente solo dentro lo slot, riconosciuto per nome).
+            RicevimentoPrenotato(operazione="I", disponibilita=self.slot()),
+            # Con Verdi il 10-09: i suoi slot fino al 10-10 spariscono.
+            RicevimentoPrenotato(operazione="I", disponibilita=self.slot("2026-09-10", docente=None),
+                                 docente=Docente(pk="D2")),
+            # Annullata: non esclude nulla.
+            RicevimentoPrenotato(operazione="D", disponibilita=self.slot(docente=bianchi)),
+        ]
+        slot = [
+            self.slot(),                                     # prenotato: escluso
+            self.slot("2026-11-05"),                         # Rossi, 29 giorni dopo: escluso
+            self.slot("2026-11-07"),                         # Rossi, 31 giorni dopo: mostrato
+            self.slot("2026-10-10", docente=verdi),          # Verdi, 30 giorni dopo: escluso
+            self.slot("2026-10-11", docente=verdi),          # Verdi, 31 giorni dopo: mostrato
+            self.slot(docente=bianchi),                      # prenotazione annullata: mostrato
+        ]
+        voci = argo_cli.raccogli_ricevimenti_disponibili(
+            slot, LUNEDI, date(2026, 11, 30), prenotazioni=prenotazioni
+        )
+        self.assertEqual(
+            [(g, d) for g, d, _ in voci],
+            [(date(2026, 11, 7), "Rossi Anna"), (date(2026, 10, 11), "Verdi Luca"),
+             (date(2026, 10, 7), "Bianchi Sara")],
+        )
+
 
 class TestEnvLocale(unittest.TestCase):
     def test_utf8_con_bom(self):

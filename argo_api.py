@@ -224,6 +224,7 @@ class FuoriClasse(Modello):
 
 @dataclass
 class Docente(Modello):
+    pk: str = ""
     des_nome: str = ""
     des_cognome: str = ""
     des_email: str = ""

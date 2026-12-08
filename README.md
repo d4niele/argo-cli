@@ -87,7 +87,7 @@ Mostra compiti (settimana corrente) e voti (ultimi 7 giorni).
 | `--bacheca` | comunicazioni scuola-famiglia | pubblicate negli ultimi 30 giorni, più quelle precedenti con presa visione ancora da dare o scadenza non passata |
 | `--assenze` | assenze, ritardi, uscite anticipate | ultimi 30 giorni |
 | `--note` | note disciplinari | ultimi 30 giorni |
-| `--ricevimenti` | colloqui prenotati e slot di ricevimento ancora prenotabili (attivi, con posti liberi, prenotazioni non chiuse) | da oggi ai prossimi 30 giorni |
+| `--ricevimenti` | colloqui prenotati e slot di ricevimento ancora prenotabili (attivi, con posti liberi, prenotazioni non chiuse; esclusi quelli dei docenti con cui hai già un colloquio entro 30 giorni) | da oggi ai prossimi 30 giorni |
 
 Combinabili tra loro:
 

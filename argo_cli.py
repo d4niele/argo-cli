@@ -503,16 +503,59 @@ def raccogli_ricevimenti_prenotati(
     return voci
 
 
+# Dopo un colloquio con un docente, i suoi altri slot entro questi giorni
+# (prima o dopo) non si mostrano tra i disponibili.
+GIORNI_ESCLUSIONE_DOCENTE = 30
+
+
+def _chiave_docente(docente) -> str | None:
+    """Identifica il docente: ``pk`` se c'è, altrimenti cognome e nome."""
+    if docente is None:
+        return None
+    if docente.pk:
+        return f"pk:{docente.pk}"
+    nome = " ".join(f"{docente.des_cognome} {docente.des_nome}".split()).casefold()
+    return f"nome:{nome}" if nome else None
+
+
+def _colloqui_per_docente(prenotazioni: list) -> dict[str, list[date]]:
+    """Date dei colloqui prenotati (non annullati), per docente."""
+    colloqui: dict[str, list[date]] = {}
+    for p in prenotazioni:
+        slot = p.disponibilita
+        if slot is None or p.operazione.upper() == "D":
+            continue
+        giorno = parse_data(slot.dat_disponibilita)
+        if giorno is None:
+            continue
+        for docente in (p.docente, slot.docente):
+            chiave = _chiave_docente(docente)
+            if chiave:
+                colloqui.setdefault(chiave, []).append(giorno)
+    return colloqui
+
+
 def raccogli_ricevimenti_disponibili(
-    slot: list, inizio: date, fine: date, oggi: date | None = None
+    slot: list,
+    inizio: date,
+    fine: date,
+    oggi: date | None = None,
+    prenotazioni: list = (),
 ) -> list[tuple[date, str, str]]:
-    """Slot attivi, con posti liberi e (se ``oggi`` è dato) non ancora scaduti."""
+    """Slot attivi, con posti liberi e (se ``oggi`` è dato) non ancora scaduti.
+
+    Esclude gli slot dei docenti con cui c'è già un colloquio prenotato entro
+    ``GIORNI_ESCLUSIONE_DOCENTE`` giorni (lo slot prenotato compreso)."""
+    colloqui = _colloqui_per_docente(prenotazioni)
     voci = []
     for s in slot:
         if not s.flg_attivo or s.posti_liberi == 0:
             continue
         giorno = parse_data(s.dat_disponibilita)
         if giorno is None or not (inizio <= giorno <= fine):
+            continue
+        prenotati = colloqui.get(_chiave_docente(s.docente) or "", [])
+        if any(abs((giorno - g).days) <= GIORNI_ESCLUSIONE_DOCENTE for g in prenotati):
             continue
         scadenza = parse_data(s.dat_scadenza)
         if oggi is not None and scadenza is not None and scadenza < oggi:
@@ -846,7 +889,9 @@ def esegui(args: argparse.Namespace) -> None:
             costruisci_sezione(
                 inizio_ric,
                 fine_ric,
-                raccogli_ricevimenti_disponibili(ricevimenti.disponibilita, inizio_ric, fine_ric, oggi),
+                raccogli_ricevimenti_disponibili(
+                    ricevimenti.disponibilita, inizio_ric, fine_ric, oggi, ricevimenti.prenotazioni
+                ),
                 args.per_materia,
                 "docente",
             ),
