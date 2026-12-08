@@ -87,12 +87,22 @@ Mostra compiti (settimana corrente) e voti (ultimi 7 giorni).
 | `--bacheca` | comunicazioni scuola-famiglia | pubblicate negli ultimi 30 giorni, più quelle precedenti con presa visione ancora da dare o scadenza non passata |
 | `--assenze` | assenze, ritardi, uscite anticipate | ultimi 30 giorni |
 | `--note` | note disciplinari | ultimi 30 giorni |
-| `--ricevimenti` | colloqui prenotati e slot di ricevimento ancora prenotabili (attivi, con posti liberi, prenotazioni non chiuse) | da oggi ai prossimi 30 giorni |
+| `--ricevimenti` | colloqui prenotati e slot di ricevimento ancora prenotabili (attivi, con posti liberi, prenotazioni non chiuse; esclusi quelli dei docenti con cui hai già un colloquio entro 30 giorni) | da oggi ai prossimi 30 giorni |
 
 Combinabili tra loro:
 
 ```bash
 python3 argo_cli.py --promemoria --bacheca --assenze --note
+```
+
+Per vedere solo i ricevimenti di un docente usa `--docente` (cognome, nome e
+cognome o una sola parola, maiuscole indifferenti). Attiva da solo
+`--ricevimenti`, filtra sia i colloqui prenotati sia gli slot disponibili e
+mostra tutti gli slot del docente, anche se hai già un colloquio con lui. Le
+altre sezioni non vengono filtrate:
+
+```bash
+python3 argo_cli.py --docente Rossi --no-promemoria
 ```
 
 I ricevimenti sono **sola lettura**: la CLI non prenota, modifica o annulla

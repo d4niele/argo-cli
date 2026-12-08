@@ -322,6 +322,35 @@ class TestRicevimenti(unittest.TestCase):
             ],
         )
 
+    def test_disponibili_esclude_docenti_gia_prenotati(self):
+        verdi = Docente(pk="D2", des_nome="Luca", des_cognome="Verdi")
+        bianchi = Docente(des_nome="Sara", des_cognome="Bianchi")
+        prenotazioni = [
+            # Colloquio con Rossi il 07-10 (docente solo dentro lo slot, riconosciuto per nome).
+            RicevimentoPrenotato(operazione="I", disponibilita=self.slot()),
+            # Con Verdi il 10-09: i suoi slot fino al 10-10 spariscono.
+            RicevimentoPrenotato(operazione="I", disponibilita=self.slot("2026-09-10", docente=None),
+                                 docente=Docente(pk="D2")),
+            # Annullata: non esclude nulla.
+            RicevimentoPrenotato(operazione="D", disponibilita=self.slot(docente=bianchi)),
+        ]
+        slot = [
+            self.slot(),                                     # prenotato: escluso
+            self.slot("2026-11-05"),                         # Rossi, 29 giorni dopo: escluso
+            self.slot("2026-11-07"),                         # Rossi, 31 giorni dopo: mostrato
+            self.slot("2026-10-10", docente=verdi),          # Verdi, 30 giorni dopo: escluso
+            self.slot("2026-10-11", docente=verdi),          # Verdi, 31 giorni dopo: mostrato
+            self.slot(docente=bianchi),                      # prenotazione annullata: mostrato
+        ]
+        voci = argo_cli.raccogli_ricevimenti_disponibili(
+            slot, LUNEDI, date(2026, 11, 30), prenotazioni=prenotazioni
+        )
+        self.assertEqual(
+            [(g, d) for g, d, _ in voci],
+            [(date(2026, 11, 7), "Rossi Anna"), (date(2026, 10, 11), "Verdi Luca"),
+             (date(2026, 10, 7), "Bianchi Sara")],
+        )
+
 
 class TestEnvLocale(unittest.TestCase):
     def test_utf8_con_bom(self):
@@ -479,6 +508,39 @@ class TestMain(unittest.TestCase):
         # Senza il flag l'endpoint non si chiama.
         self._esegui(["--no-promemoria"])
         self.client.ricevimenti.assert_not_called()
+
+    def test_docente(self):
+        rossi = Docente(pk="D1", des_nome="Anna Maria", des_cognome="Rossi")
+        verdi = Docente(pk="D2", des_nome="Luca", des_cognome="Verdi")
+        ric = Ricevimenti(
+            disponibilita=[
+                SlotRicevimento(dat_disponibilita="2026-10-07", ora_inizio="15:00", flg_attivo=True,
+                                docente=rossi),
+                SlotRicevimento(dat_disponibilita="2026-10-08", ora_inizio="10:00", flg_attivo=True,
+                                docente=verdi),
+            ],
+            prenotazioni=[
+                RicevimentoPrenotato(disponibilita=SlotRicevimento(dat_disponibilita="2026-10-07",
+                                                                   ora_inizio="15:00"),
+                                     docente=rossi),
+                RicevimentoPrenotato(disponibilita=SlotRicevimento(dat_disponibilita="2026-10-09",
+                                                                   ora_inizio="09:00"),
+                                     docente=verdi),
+            ],
+        )
+        for cercato in ("rossi", "Anna Maria Rossi", "MARIA"):
+            with self.subTest(cercato=cercato):
+                uscita = self._esegui(["--docente", cercato, "--no-promemoria", "--json"], ricevimenti=ric)
+                dati = __import__("json").loads(uscita)
+                # Attiva --ricevimenti da solo; senza esclusione lo slot già prenotato resta visibile.
+                self.assertEqual(dati["ricevimenti_prenotati"]["docenti"], ["Rossi Anna Maria"])
+                self.assertEqual(dati["ricevimenti_disponibili"]["docenti"], ["Rossi Anna Maria"])
+                self.assertIn("compiti", dati)  # le altre sezioni non sono filtrate
+
+        errori = io.StringIO()
+        with contextlib.redirect_stderr(errori):
+            self._esegui(["--docente", "Bianchi", "--no-promemoria"], ricevimenti=ric)
+        self.assertIn("Nessun docente dei ricevimenti corrisponde a 'Bianchi'", errori.getvalue())
 
     def test_ricevimenti_errore_non_blocca(self):
         errori = io.StringIO()
