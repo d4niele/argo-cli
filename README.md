@@ -26,6 +26,8 @@ elettronico **Argo DidUp Famiglia**, senza passare dal browser o dall'app.
   in sospeso) — opzionale.
 - **Assenze/ritardi/uscite anticipate** (default: ultimi 30 giorni) — opzionale.
 - **Note disciplinari** (default: ultimi 30 giorni) — opzionale.
+- **Ricevimenti** (colloqui con i docenti): quelli già prenotati e gli slot
+  ancora prenotabili (default: prossimi 30 giorni) — opzionale, sola lettura.
 - Intervallo di date personalizzato (`--dal`/`--al`) per interrogare
   qualsiasi periodo, su tutte le sezioni.
 - Ordinamento per giorno (default) o per materia/docente/categoria
@@ -85,12 +87,18 @@ Mostra compiti (settimana corrente) e voti (ultimi 7 giorni).
 | `--bacheca` | comunicazioni scuola-famiglia | pubblicate negli ultimi 30 giorni, più quelle precedenti con presa visione ancora da dare o scadenza non passata |
 | `--assenze` | assenze, ritardi, uscite anticipate | ultimi 30 giorni |
 | `--note` | note disciplinari | ultimi 30 giorni |
+| `--ricevimenti` | colloqui prenotati e slot di ricevimento ancora prenotabili (attivi, con posti liberi, prenotazioni non chiuse) | da oggi ai prossimi 30 giorni |
 
 Combinabili tra loro:
 
 ```bash
 python3 argo_cli.py --promemoria --bacheca --assenze --note
 ```
+
+I ricevimenti sono **sola lettura**: la CLI non prenota, modifica o annulla
+colloqui. Non arrivano con la dashboard: richiedono una chiamata in più
+(`ricevimento/load`); se questa fallisce la CLI lo segnala su stderr e mostra
+comunque le altre sezioni.
 
 ### Tutto in una volta
 
@@ -101,7 +109,7 @@ python3 argo_cli.py --all
 Abilita tutte le sezioni opzionali (i promemoria si possono comunque escludere
 con `--no-promemoria`) e aggiunge: **fuori classe**, **bacheca alunno**,
 **periodi scolastici** (con media di scrutinio), **media generale** e **elenco docenti**.
-Usa una sola chiamata API (`get_dashboard`), quindi è più veloce di attivare i flag singolarmente.
+Include anche i **ricevimenti**, che richiedono una seconda chiamata API.
 La bacheca alunno segue lo stesso intervallo della bacheca (ultimi 30 giorni,
 più gli allegati precedenti ancora da scaricare).
 
@@ -129,7 +137,7 @@ python3 argo_cli.py --domani
 ```
 
 Mostra solo i compiti da consegnare domani (nessun'altra sezione). Aggiungi
-`--promemoria` per vedere anche i promemoria di domani.
+`--promemoria` e/o `--ricevimenti` per vedere anche promemoria e colloqui di domani.
 Combinabile con `--json` e `--per-materia`; non con `--dal`/`--al`.
 
 ### Invio via WhatsApp
@@ -205,7 +213,8 @@ python3 argo_cli.py --json
 ```
 
 Utile per script o automazioni: ogni sezione richiesta compare come chiave
-(`compiti`, `voti`, `promemoria`, `bacheca`, `assenze`, `note`) con
+(`compiti`, `voti`, `promemoria`, `bacheca`, `assenze`, `note`,
+`ricevimenti_prenotati`, `ricevimenti_disponibili`) con
 `dal`/`al`, il conteggio e l'elenco delle materie/docenti/categorie
 coinvolte, e `gruppi` con il dettaglio ordinato cronologicamente.
 
@@ -218,7 +227,8 @@ stesse chiamate dell'app:
 2. `login` applicativo, che restituisce un profilo per ogni alunno
    dell'account;
 3. `dashboard/dashboard`, una sola richiesta che contiene voti, registro,
-   promemoria, bacheca, assenze e note.
+   promemoria, bacheca, assenze e note;
+4. solo con `--ricevimenti` (o `--all`), `ricevimento/load` per i colloqui.
 
 [`argo_cli.py`](argo_cli.py) filtra e raggruppa questi dati. Se Argo cambia
 il flusso di login o i nomi dei campi, il codice da aggiornare è solo

@@ -9,6 +9,7 @@ documentazione pubblica) usando solo la libreria standard:
 4. ``POST auth.portaleargo.it/oauth2/token``   -> ``access_token``
 5. ``POST famiglia/api/login``                 -> un profilo per alunno (``x-auth-token``)
 6. ``POST famiglia/api/dashboard/dashboard``   -> tutti i dati in una sola risposta
+7. ``POST famiglia/api/ricevimento/load``      -> colloqui (solo con ``--ricevimenti``)
 
 Dal 17/11/2026 il vecchio backend ``www.portaleargo.it/appfamiglia/api/rest/``
 risponde 503 ai client non ufficiali; si usa la nuova API Famiglia su
@@ -89,8 +90,25 @@ def _float(v: Any) -> float | None:
         return None
 
 
-def _campo(default: Any = "", conv: Callable[[Any], Any] | None = None):
-    return field(default=default, metadata={"conv": conv} if conv else {})
+def _int(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _campo(
+    default: Any = "", conv: Callable[[Any], Any] | None = None, alias: tuple[str, ...] = ()
+):
+    """``alias``: altri nomi con cui l'API manda lo stesso campo."""
+    metadata: dict[str, Any] = {"alias": alias}
+    if conv:
+        metadata["conv"] = conv
+    return field(default=default, metadata=metadata)
+
+
+def _oggetto(modello: type) -> Any:
+    return field(default=None, metadata={"conv": modello.da_api})
 
 
 def _lista(modello: type) -> Any:
@@ -107,6 +125,10 @@ class Modello:
         valori = {}
         for f in fields(cls):  # type: ignore[arg-type]
             grezzo = dati.get(_camel(f.name))
+            for alias in f.metadata.get("alias", ()):
+                if grezzo is not None:
+                    break
+                grezzo = dati.get(alias)
             if grezzo is None:
                 continue
             conv = f.metadata.get("conv")
@@ -220,8 +242,75 @@ class Periodo(Modello):
     is_scrutinio_finale: bool = False
 
 
+# Ricevimenti (colloqui con i docenti): non arrivano con la dashboard, servono
+# una chiamata a ``ricevimento/load``. Solo lettura: niente prenotazioni.
+@dataclass
+class SlotRicevimento(Modello):
+    """Una disponibilità di ricevimento di un docente.
+
+    L'API usa ``oraInizio``/``oraFine`` negli slot e ``ora_Inizio``/``ora_Fine``
+    dentro una prenotazione: si accettano entrambi."""
+
+    pk: str = ""
+    dat_disponibilita: str = ""
+    ora_inizio: str = _campo("", _str, alias=("ora_Inizio",))
+    ora_fine: str = _campo("", _str, alias=("ora_Fine",))
+    dat_scadenza: str = ""
+    des_luogo_ricevimento: str = ""
+    des_url: str = ""
+    des_nota: str = ""
+    num_max: int | None = _campo(None, _int)
+    num_prenotazioni: int | None = _campo(None, _int)
+    flg_attivo: bool = False
+    docente: Docente | None = _oggetto(Docente)
+
+    @property
+    def posti_liberi(self) -> int | None:
+        if self.num_max is None or self.num_prenotazioni is None:
+            return None
+        return max(self.num_max - self.num_prenotazioni, 0)
+
+    @property
+    def online(self) -> bool:
+        return bool(self.des_url)
+
+
+@dataclass
+class PrenotazioneEffettuata(Modello):
+    dat_prenotazione: str = ""
+    orario_prenotazione: str = ""
+    num_prenotazione: int | None = _campo(None, _int)
+    num_max: int | None = _campo(None, _int)
+
+
+@dataclass
+class RicevimentoPrenotato(Modello):
+    """Un colloquio prenotato: la prenotazione, il suo slot e il docente."""
+
+    operazione: str = ""  # "D" = prenotazione annullata
+    prenotazione: PrenotazioneEffettuata | None = _oggetto(PrenotazioneEffettuata)
+    disponibilita: SlotRicevimento | None = _oggetto(SlotRicevimento)
+    docente: Docente | None = _oggetto(Docente)
+
+
+def _slot_per_giorno(v: Any) -> list[SlotRicevimento]:
+    """``disponibilita`` è ``{"YYYY-MM-DD": [slot, ...]}``: la appiattisce."""
+    if not isinstance(v, dict):
+        return []
+    return [SlotRicevimento.da_api(s) for giorno in v.values() if isinstance(giorno, list) for s in giorno]
+
+
+@dataclass
+class Ricevimenti(Modello):
+    disponibilita: list[SlotRicevimento] = field(
+        default_factory=list, metadata={"conv": _slot_per_giorno}
+    )
+    prenotazioni: list[RicevimentoPrenotato] = _lista(RicevimentoPrenotato)
+
+
 @dataclass
 class Dashboard(Modello):
+    pk: str = ""  # ``pkScheda`` per le chiamate successive (es. ricevimenti)
     media_generale: float | None = _campo(None, _float)
     voti: list[Voto] = _lista(Voto)
     appello: list[EventoAppello] = _lista(EventoAppello)
@@ -574,3 +663,14 @@ class ArgoClient:
             voce=voce,
         )
         return Dashboard.da_api(estrai_dashboard(risposta))
+
+    def ricevimenti(self, voce: dict | None = None, pk_scheda: str | None = None) -> Ricevimenti:
+        """Slot di ricevimento e colloqui prenotati (sola lettura).
+
+        ``pk_scheda`` è il ``pk`` della dashboard: se manca la si scarica."""
+        voce = voce or self._voci[0]
+        if not pk_scheda:
+            pk_scheda = self.dashboard(voce).pk
+        risposta = self._api("POST", "ricevimento/load", {"pkScheda": pk_scheda}, voce=voce)
+        contenuto = (risposta or {}).get("data") if isinstance(risposta, dict) else None
+        return Ricevimenti.da_api(contenuto)

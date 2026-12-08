@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import argo_api
-from argo_api import ArgoAuthError, ArgoClient, ArgoError, Dashboard
+from argo_api import ArgoAuthError, ArgoClient, ArgoError, Dashboard, Ricevimenti
 
 
 def risposta(stato=200, corpo=b"", location=None, cookie=()):
@@ -53,6 +53,43 @@ class TestModelli(unittest.TestCase):
     def test_dashboard_vuota(self):
         d = Dashboard.da_api(None)
         self.assertEqual((d.voti, d.registro, d.media_generale), ([], [], None))
+
+    def test_ricevimenti(self):
+        # Struttura di ``ricevimento/load`` (dati inventati), come nella PR #7 di didupwrapper.
+        r = Ricevimenti.da_api(
+            {
+                "disponibilita": {
+                    "2026-12-14": [
+                        {"pk": "S1", "flgAttivo": "S", "datDisponibilita": "2026-12-14",
+                         "oraInizio": "15:00", "oraFine": "17:00", "numMax": 15, "numPrenotazioni": "11",
+                         "docente": {"desNome": "Anna", "desCognome": "Rossi"}},
+                        {"pk": "S2", "flgAttivo": "N", "numMax": 5, "numPrenotazioni": 5, "desUrl": "https://x"},
+                    ],
+                    "2026-12-15": None,
+                },
+                "prenotazioni": [
+                    {"operazione": "I",
+                     "prenotazione": {"numPrenotazione": 11, "numMax": 15},
+                     "disponibilita": {"datDisponibilita": "2026-12-14", "ora_Inizio": "15:00", "ora_Fine": "17:00"},
+                     "docente": {"desCognome": "Rossi"}},
+                ],
+            }
+        )
+        s1, s2 = r.disponibilita
+        self.assertEqual((s1.ora_inizio, s1.ora_fine, s1.posti_liberi), ("15:00", "17:00", 4))
+        self.assertTrue(s1.flg_attivo)
+        self.assertEqual(s1.docente.des_cognome, "Rossi")
+        self.assertFalse(s1.online)
+        self.assertEqual(s2.posti_liberi, 0)
+        self.assertTrue(s2.online)
+        p = r.prenotazioni[0]
+        self.assertEqual((p.disponibilita.ora_inizio, p.disponibilita.ora_fine), ("15:00", "17:00"))
+        self.assertEqual(p.prenotazione.num_prenotazione, 11)
+        self.assertIsNone(p.disponibilita.docente)
+
+    def test_ricevimenti_vuoti(self):
+        r = Ricevimenti.da_api(None)
+        self.assertEqual((r.disponibilita, r.prenotazioni), ([], []))
 
     def test_estrai_dashboard(self):
         interno = {"voti": []}
@@ -272,6 +309,26 @@ class TestDati(unittest.TestCase):
         self.assertEqual(visto["corpo"]["opzioni"], '{"k":"v"}')
         self.assertIs(visto["voce"], voce)
         self.assertEqual(d.voti[0].valore, 6.0)
+
+    def test_ricevimenti_manda_pk_scheda(self):
+        voce = {"token": "T"}
+        c = self.client([voce])
+        chiamate = []
+
+        def finta(metodo, percorso, corpo=None, voce=None):
+            chiamate.append((metodo, percorso, corpo, voce))
+            if percorso == "dashboard/dashboard":
+                return {"data": {"dati": [{"pk": "SCHEDA1"}]}}
+            return {"success": True, "data": {"prenotazioni": [{"operazione": "I"}]}}
+
+        with mock.patch.object(c, "_api", finta):
+            r = c.ricevimenti()  # senza pk: lo prende dalla dashboard
+            c.ricevimenti(voce, "SCHEDA2")
+        self.assertEqual([x[1] for x in chiamate], ["dashboard/dashboard", "ricevimento/load", "ricevimento/load"])
+        self.assertEqual(chiamate[1][2], {"pkScheda": "SCHEDA1"})
+        self.assertEqual(chiamate[2][2], {"pkScheda": "SCHEDA2"})
+        self.assertIs(chiamate[2][3], voce)
+        self.assertEqual(len(r.prenotazioni), 1)
 
     def test_headers_profilo(self):
         c = self.client([])
