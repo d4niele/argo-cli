@@ -240,6 +240,8 @@ def data_da_argomento(testo: str) -> date:
 
 
 PLURALI = {"materia": "materie", "docente": "docenti", "categoria": "categorie"}
+# "docenti coinvolti", ma "materie/categorie coinvolte".
+COINVOLTI = {"docente": "coinvolti"}
 
 
 def costruisci_sezione(
@@ -307,7 +309,7 @@ def stampa_sezione_testo(
     if not valori:
         return
     print(f"\n=== {titolo} (dal {sezione['dal']} al {sezione['al']}{nota}) ===")
-    print(f"{sezione[f'numero_{chiave_plurale}']} {chiave_plurale} coinvolte: {', '.join(valori)}\n")
+    print(f"{sezione[f'numero_{chiave_plurale}']} {chiave_plurale} {COINVOLTI.get(campo, 'coinvolte')}: {', '.join(valori)}\n")
     for gruppo in sezione["gruppi"]:
         print(f"{gruppo['etichetta']}:")
         for voce in gruppo["voci"]:

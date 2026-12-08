@@ -473,6 +473,8 @@ class TestMain(unittest.TestCase):
         self.assertIn("=== Colloqui prenotati (dal 05-10-2026 al 04-11-2026) ===", uscita)
         self.assertIn("07-10-2026:\n  - Rossi: 15:00", uscita)
         self.assertIn("=== Ricevimenti disponibili", uscita)
+        self.assertIn("1 docenti coinvolti: Rossi", uscita)
+        self.assertNotIn("docenti coinvolte", uscita)
         self.assertIn("Verdi: 10:00", uscita)
         # Senza il flag l'endpoint non si chiama.
         self._esegui(["--no-promemoria"])

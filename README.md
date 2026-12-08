@@ -216,7 +216,7 @@ Utile per script o automazioni: ogni sezione richiesta compare come chiave
 (`compiti`, `voti`, `promemoria`, `bacheca`, `assenze`, `note`,
 `ricevimenti_prenotati`, `ricevimenti_disponibili`) con
 `dal`/`al`, il conteggio e l'elenco delle materie/docenti/categorie
-coinvolte, e `gruppi` con il dettaglio ordinato cronologicamente.
+coinvolti, e `gruppi` con il dettaglio ordinato cronologicamente.
 
 ## Come funziona
 
