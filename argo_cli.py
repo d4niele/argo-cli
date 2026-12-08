@@ -240,6 +240,8 @@ def data_da_argomento(testo: str) -> date:
 
 
 PLURALI = {"materia": "materie", "docente": "docenti", "categoria": "categorie"}
+# "docenti coinvolti", ma "materie/categorie coinvolte".
+COINVOLTI = {"docente": "coinvolti"}
 
 
 def costruisci_sezione(
@@ -307,7 +309,7 @@ def stampa_sezione_testo(
     if not valori:
         return
     print(f"\n=== {titolo} (dal {sezione['dal']} al {sezione['al']}{nota}) ===")
-    print(f"{sezione[f'numero_{chiave_plurale}']} {chiave_plurale} coinvolte: {', '.join(valori)}\n")
+    print(f"{sezione[f'numero_{chiave_plurale}']} {chiave_plurale} {COINVOLTI.get(campo, 'coinvolte')}: {', '.join(valori)}\n")
     for gruppo in sezione["gruppi"]:
         print(f"{gruppo['etichetta']}:")
         for voce in gruppo["voci"]:
@@ -459,6 +461,71 @@ def raccogli_bacheca_alunno(
     return voci
 
 
+def _nome_docente(docente) -> str:
+    if docente is None:
+        return "—"
+    return f"{docente.des_cognome} {docente.des_nome}".strip() or "—"
+
+
+def _descrivi_slot(slot) -> str:
+    testo = ""
+    if slot.ora_inizio:
+        testo = slot.ora_inizio[:5]
+        if slot.ora_fine:
+            testo += f"-{slot.ora_fine[:5]}"
+    if slot.des_luogo_ricevimento:
+        testo += f", {slot.des_luogo_ricevimento}" if testo else slot.des_luogo_ricevimento
+    if slot.online:
+        testo += " [online]"
+    if slot.des_nota:
+        testo += f" ({slot.des_nota})"
+    return testo.strip(", ") or "—"
+
+
+def raccogli_ricevimenti_prenotati(
+    prenotazioni: list, inizio: date, fine: date
+) -> list[tuple[date, str, str]]:
+    """Colloqui già prenotati con data del ricevimento tra ``inizio`` e ``fine``."""
+    voci = []
+    for p in prenotazioni:
+        slot = p.disponibilita
+        if slot is None or p.operazione.upper() == "D":  # annullata
+            continue
+        giorno = parse_data(slot.dat_disponibilita)
+        if giorno is None or not (inizio <= giorno <= fine):
+            continue
+        testo = _descrivi_slot(slot)
+        if p.prenotazione is not None and p.prenotazione.num_prenotazione is not None:
+            testo += f" — prenotazione n. {p.prenotazione.num_prenotazione}"
+            if p.prenotazione.num_max is not None:
+                testo += f"/{p.prenotazione.num_max}"
+        voci.append((giorno, _nome_docente(p.docente or slot.docente), testo))
+    return voci
+
+
+def raccogli_ricevimenti_disponibili(
+    slot: list, inizio: date, fine: date, oggi: date | None = None
+) -> list[tuple[date, str, str]]:
+    """Slot attivi, con posti liberi e (se ``oggi`` è dato) non ancora scaduti."""
+    voci = []
+    for s in slot:
+        if not s.flg_attivo or s.posti_liberi == 0:
+            continue
+        giorno = parse_data(s.dat_disponibilita)
+        if giorno is None or not (inizio <= giorno <= fine):
+            continue
+        scadenza = parse_data(s.dat_scadenza)
+        if oggi is not None and scadenza is not None and scadenza < oggi:
+            continue
+        testo = _descrivi_slot(s)
+        if s.posti_liberi is not None:
+            testo += f" — posti liberi {s.posti_liberi}/{s.num_max}"
+        if scadenza is not None:
+            testo += f" (prenotabile fino al {fmt(scadenza)})"
+        voci.append((giorno, _nome_docente(s.docente), testo))
+    return voci
+
+
 def stampa_periodi(periodi: list, media_generale: float | None) -> None:
     if not periodi and media_generale is None:
         return
@@ -550,6 +617,14 @@ def main() -> None:
         help="Includi le note disciplinari (default: ultimi 30 giorni).",
     )
     parser.add_argument(
+        "--ricevimenti",
+        action="store_true",
+        help=(
+            "Includi i colloqui con i docenti: quelli prenotati e gli slot ancora "
+            "prenotabili (default: da oggi ai prossimi 30 giorni). Sola lettura."
+        ),
+    )
+    parser.add_argument(
         "--alunno",
         metavar="NOME",
         help=(
@@ -567,8 +642,7 @@ def main() -> None:
         action="store_true",
         help=(
             "Mostra tutto: compiti, voti, promemoria, bacheca, assenze, note, "
-            "fuori classe, bacheca alunno, periodi, media e docenti. "
-            "Usa una sola chiamata API (get_dashboard)."
+            "ricevimenti, fuori classe, bacheca alunno, periodi, media e docenti."
         ),
     )
     args = parser.parse_args()
@@ -582,6 +656,7 @@ def main() -> None:
         args.bacheca = True
         args.assenze = True
         args.note = True
+        args.ricevimenti = True
 
     if args.domani:
         if args.all:
@@ -626,6 +701,15 @@ def esegui(args: argparse.Namespace) -> None:
             voce = profilo.voce
             print(f"Alunno: {nome_alunno(profilo.alunno)}", file=sys.stderr)
         dashboard = client.dashboard(voce)
+        ricevimenti = None
+        if args.ricevimenti:
+            try:
+                ricevimenti = client.ricevimenti(voce, dashboard.pk)
+            except ArgoAuthError:
+                raise
+            except ArgoError as exc:
+                # Endpoint separato dalla dashboard: se fallisce, il resto si mostra comunque.
+                print(f"Ricevimenti non disponibili: {exc}", file=sys.stderr)
     except ArgoAuthError:
         print("Credenziali non valide o accesso rifiutato.", file=sys.stderr)
         sys.exit(1)
@@ -670,6 +754,9 @@ def esegui(args: argparse.Namespace) -> None:
     in_sospeso_al = None if (args.dal and args.al) else oggi
 
     sezioni: list[tuple[str, dict, str]] = []
+
+    # Ricevimenti: come i promemoria guardano avanti (da oggi ai prossimi 30 giorni).
+    inizio_ric, fine_ric = inizio_prom, fine_prom
 
     sezioni.append((
         "Compiti",
@@ -742,6 +829,29 @@ def esegui(args: argparse.Namespace) -> None:
             ),
             "docente",
         ))
+    if ricevimenti is not None:
+        sezioni.append((
+            "Colloqui prenotati",
+            costruisci_sezione(
+                inizio_ric,
+                fine_ric,
+                raccogli_ricevimenti_prenotati(ricevimenti.prenotazioni, inizio_ric, fine_ric),
+                args.per_materia,
+                "docente",
+            ),
+            "docente",
+        ))
+        sezioni.append((
+            "Ricevimenti disponibili",
+            costruisci_sezione(
+                inizio_ric,
+                fine_ric,
+                raccogli_ricevimenti_disponibili(ricevimenti.disponibilita, inizio_ric, fine_ric, oggi),
+                args.per_materia,
+                "docente",
+            ),
+            "docente",
+        ))
     if fuori_classe_raw:
         sezioni.append((
             "Fuori classe",
@@ -777,6 +887,8 @@ def esegui(args: argparse.Namespace) -> None:
             "Bacheca": "bacheca",
             "Assenze/ritardi": "assenze",
             "Note disciplinari": "note",
+            "Colloqui prenotati": "ricevimenti_prenotati",
+            "Ricevimenti disponibili": "ricevimenti_disponibili",
             "Fuori classe": "fuori_classe",
             "Bacheca alunno": "bacheca_alunno",
         }

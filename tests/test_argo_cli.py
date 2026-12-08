@@ -26,7 +26,11 @@ from argo_api import (
     NotaDisciplinare,
     Periodo,
     Promemoria,
+    PrenotazioneEffettuata,
     RegistroLezione,
+    Ricevimenti,
+    RicevimentoPrenotato,
+    SlotRicevimento,
     Voto,
 )
 
@@ -273,6 +277,52 @@ class TestRaccogli(unittest.TestCase):
         self.assertEqual(len(argo_cli.raccogli_bacheca_alunno(allegati, LUNEDI, DOMENICA)), 1)
 
 
+class TestRicevimenti(unittest.TestCase):
+    ROSSI = Docente(des_nome="Anna", des_cognome="Rossi")
+
+    def slot(self, giorno="2026-10-07", **kw):
+        dati = dict(dat_disponibilita=giorno, ora_inizio="15:00:00", ora_fine="17:00:00",
+                    des_luogo_ricevimento="Sede", flg_attivo=True, num_max=15,
+                    num_prenotazioni=11, docente=self.ROSSI)
+        dati.update(kw)
+        return SlotRicevimento(**dati)
+
+    def test_prenotati(self):
+        prenotazioni = [
+            RicevimentoPrenotato(
+                operazione="I",
+                prenotazione=PrenotazioneEffettuata(num_prenotazione=11, num_max=15),
+                disponibilita=self.slot(docente=None),
+                docente=self.ROSSI,
+            ),
+            RicevimentoPrenotato(operazione="D", disponibilita=self.slot()),  # annullata
+            RicevimentoPrenotato(operazione="I", disponibilita=self.slot("2026-11-30")),  # fuori range
+            RicevimentoPrenotato(operazione="I"),  # senza slot
+        ]
+        voci = argo_cli.raccogli_ricevimenti_prenotati(prenotazioni, LUNEDI, DOMENICA)
+        self.assertEqual(
+            voci, [(date(2026, 10, 7), "Rossi Anna", "15:00-17:00, Sede — prenotazione n. 11/15")]
+        )
+
+    def test_disponibili(self):
+        slot = [
+            self.slot(des_url="https://meet", des_luogo_ricevimento="", dat_scadenza="2026-10-06"),
+            self.slot(num_prenotazioni=15),  # pieno
+            self.slot(flg_attivo=False),
+            self.slot(dat_scadenza="2026-10-04"),  # prenotazioni chiuse
+            self.slot(num_max=None, docente=None),  # posti sconosciuti: si mostra
+        ]
+        voci = argo_cli.raccogli_ricevimenti_disponibili(slot, LUNEDI, DOMENICA, LUNEDI)
+        self.assertEqual(
+            voci,
+            [
+                (date(2026, 10, 7), "Rossi Anna",
+                 "15:00-17:00 [online] — posti liberi 4/15 (prenotabile fino al 06-10-2026)"),
+                (date(2026, 10, 7), "—", "15:00-17:00, Sede"),
+            ],
+        )
+
+
 class TestEnvLocale(unittest.TestCase):
     def test_utf8_con_bom(self):
         with tempfile.TemporaryDirectory() as cartella:
@@ -361,8 +411,8 @@ class TestMain(unittest.TestCase):
 
     PROMEMORIA = [Promemoria(dat_giorno="2026-10-06", des_annotazioni="verifica", docente="Rossi")]
 
-    def _esegui(self, argv, **dashboard):
-        dati = dict(
+    def _esegui(self, argv, ricevimenti=None, **dashboard):
+        dati = dict(pk="SCHEDA",
             voti=[], registro=[], promemoria=self.PROMEMORIA, bacheca=[], appello=[],
             note_disciplinari=[], fuori_classe=[], bacheca_alunno=[],
             lista_docenti_classe=[], lista_periodi=[], media_generale=None,
@@ -370,6 +420,11 @@ class TestMain(unittest.TestCase):
         dati.update(dashboard)
         client = mock.MagicMock()
         client.dashboard.return_value = types.SimpleNamespace(**dati)
+        if isinstance(ricevimenti, Exception):
+            client.ricevimenti.side_effect = ricevimenti
+        else:
+            client.ricevimenti.return_value = ricevimenti or Ricevimenti()
+        self.client = client
         uscita = io.StringIO()
         with mock.patch.object(argo_cli, "ArgoClient", return_value=client), \
                 mock.patch.object(argo_cli, "date", _DataFissa), \
@@ -404,6 +459,33 @@ class TestMain(unittest.TestCase):
         # Con un intervallo esplicito niente sospesi e niente nota.
         uscita = self._esegui(["--bacheca", "--dal", "01-08-2026", "--al", "02-08-2026"], bacheca=bacheca)
         self.assertIn("=== Bacheca (dal 01-08-2026 al 02-08-2026) ===", uscita)
+
+    def test_ricevimenti(self):
+        ric = Ricevimenti(
+            disponibilita=[SlotRicevimento(dat_disponibilita="2026-10-08", ora_inizio="10:00",
+                                           flg_attivo=True, docente=Docente(des_cognome="Verdi"))],
+            prenotazioni=[RicevimentoPrenotato(
+                disponibilita=SlotRicevimento(dat_disponibilita="2026-10-07", ora_inizio="15:00"),
+                docente=Docente(des_cognome="Rossi"))],
+        )
+        uscita = self._esegui(["--ricevimenti", "--no-promemoria"], ricevimenti=ric)
+        self.client.ricevimenti.assert_called_once_with(None, "SCHEDA")
+        self.assertIn("=== Colloqui prenotati (dal 05-10-2026 al 04-11-2026) ===", uscita)
+        self.assertIn("07-10-2026:\n  - Rossi: 15:00", uscita)
+        self.assertIn("=== Ricevimenti disponibili", uscita)
+        self.assertIn("1 docenti coinvolti: Rossi", uscita)
+        self.assertNotIn("docenti coinvolte", uscita)
+        self.assertIn("Verdi: 10:00", uscita)
+        # Senza il flag l'endpoint non si chiama.
+        self._esegui(["--no-promemoria"])
+        self.client.ricevimenti.assert_not_called()
+
+    def test_ricevimenti_errore_non_blocca(self):
+        errori = io.StringIO()
+        with contextlib.redirect_stderr(errori):
+            uscita = self._esegui(["--ricevimenti"], ricevimenti=argo_cli.ArgoError("HTTP 404"))
+        self.assertIn("verifica", uscita)
+        self.assertIn("Ricevimenti non disponibili: HTTP 404", errori.getvalue())
 
 
 class TestAlunno(unittest.TestCase):
