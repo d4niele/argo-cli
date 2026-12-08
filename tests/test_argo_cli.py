@@ -509,6 +509,39 @@ class TestMain(unittest.TestCase):
         self._esegui(["--no-promemoria"])
         self.client.ricevimenti.assert_not_called()
 
+    def test_docente(self):
+        rossi = Docente(pk="D1", des_nome="Anna Maria", des_cognome="Rossi")
+        verdi = Docente(pk="D2", des_nome="Luca", des_cognome="Verdi")
+        ric = Ricevimenti(
+            disponibilita=[
+                SlotRicevimento(dat_disponibilita="2026-10-07", ora_inizio="15:00", flg_attivo=True,
+                                docente=rossi),
+                SlotRicevimento(dat_disponibilita="2026-10-08", ora_inizio="10:00", flg_attivo=True,
+                                docente=verdi),
+            ],
+            prenotazioni=[
+                RicevimentoPrenotato(disponibilita=SlotRicevimento(dat_disponibilita="2026-10-07",
+                                                                   ora_inizio="15:00"),
+                                     docente=rossi),
+                RicevimentoPrenotato(disponibilita=SlotRicevimento(dat_disponibilita="2026-10-09",
+                                                                   ora_inizio="09:00"),
+                                     docente=verdi),
+            ],
+        )
+        for cercato in ("rossi", "Anna Maria Rossi", "MARIA"):
+            with self.subTest(cercato=cercato):
+                uscita = self._esegui(["--docente", cercato, "--no-promemoria", "--json"], ricevimenti=ric)
+                dati = __import__("json").loads(uscita)
+                # Attiva --ricevimenti da solo; senza esclusione lo slot già prenotato resta visibile.
+                self.assertEqual(dati["ricevimenti_prenotati"]["docenti"], ["Rossi Anna Maria"])
+                self.assertEqual(dati["ricevimenti_disponibili"]["docenti"], ["Rossi Anna Maria"])
+                self.assertIn("compiti", dati)  # le altre sezioni non sono filtrate
+
+        errori = io.StringIO()
+        with contextlib.redirect_stderr(errori):
+            self._esegui(["--docente", "Bianchi", "--no-promemoria"], ricevimenti=ric)
+        self.assertIn("Nessun docente dei ricevimenti corrisponde a 'Bianchi'", errori.getvalue())
+
     def test_ricevimenti_errore_non_blocca(self):
         errori = io.StringIO()
         with contextlib.redirect_stderr(errori):

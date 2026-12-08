@@ -503,6 +503,30 @@ def raccogli_ricevimenti_prenotati(
     return voci
 
 
+def corrisponde_docente(docente, cercato: str) -> bool:
+    """Come ``corrisponde`` per gli alunni: cognome, nome e cognome in qualunque
+    ordine o una sola parola del nominativo, maiuscole indifferenti."""
+    if docente is None:
+        return False
+    persona = {
+        "nome": docente.des_nome,
+        "cognome": docente.des_cognome,
+        "nominativo": f"{docente.des_cognome} {docente.des_nome}",
+    }
+    return corrisponde(persona, cercato)
+
+
+def filtra_ricevimenti_per_docente(ricevimenti, cercato: str) -> tuple[list, list]:
+    """Solo prenotazioni e slot del docente ``cercato``: (prenotazioni, slot)."""
+    prenotazioni = [
+        p for p in ricevimenti.prenotazioni
+        if corrisponde_docente(p.docente, cercato)
+        or (p.disponibilita is not None and corrisponde_docente(p.disponibilita.docente, cercato))
+    ]
+    slot = [s for s in ricevimenti.disponibilita if corrisponde_docente(s.docente, cercato)]
+    return prenotazioni, slot
+
+
 # Dopo un colloquio con un docente, i suoi altri slot entro questi giorni
 # (prima o dopo) non si mostrano tra i disponibili.
 GIORNI_ESCLUSIONE_DOCENTE = 30
@@ -668,6 +692,15 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--docente",
+        metavar="NOME",
+        help=(
+            "Mostra solo i ricevimenti di questo docente (cognome, nome e cognome o una "
+            "sola parola, maiuscole indifferenti). Attiva --ricevimenti e mostra tutti "
+            "i suoi slot, anche se hai già un colloquio con lui. Non filtra le altre sezioni."
+        ),
+    )
+    parser.add_argument(
         "--alunno",
         metavar="NOME",
         help=(
@@ -699,6 +732,10 @@ def main() -> None:
         args.bacheca = True
         args.assenze = True
         args.note = True
+        args.ricevimenti = True
+    if args.docente is not None:
+        if not args.docente.strip():
+            parser.error("--docente richiede un nome")
         args.ricevimenti = True
 
     if args.domani:
@@ -873,12 +910,22 @@ def esegui(args: argparse.Namespace) -> None:
             "docente",
         ))
     if ricevimenti is not None:
+        prenotazioni_ric = ricevimenti.prenotazioni
+        slot_ric = ricevimenti.disponibilita
+        # Prenotazioni usate per nascondere i docenti già prenotati: non con
+        # --docente, dove si vuole vedere tutto di quel docente.
+        esclusioni_ric = prenotazioni_ric
+        if args.docente:
+            prenotazioni_ric, slot_ric = filtra_ricevimenti_per_docente(ricevimenti, args.docente)
+            esclusioni_ric = []
+            if not prenotazioni_ric and not slot_ric:
+                print(f"Nessun docente dei ricevimenti corrisponde a '{args.docente}'.", file=sys.stderr)
         sezioni.append((
             "Colloqui prenotati",
             costruisci_sezione(
                 inizio_ric,
                 fine_ric,
-                raccogli_ricevimenti_prenotati(ricevimenti.prenotazioni, inizio_ric, fine_ric),
+                raccogli_ricevimenti_prenotati(prenotazioni_ric, inizio_ric, fine_ric),
                 args.per_materia,
                 "docente",
             ),
@@ -890,7 +937,7 @@ def esegui(args: argparse.Namespace) -> None:
                 inizio_ric,
                 fine_ric,
                 raccogli_ricevimenti_disponibili(
-                    ricevimenti.disponibilita, inizio_ric, fine_ric, oggi, ricevimenti.prenotazioni
+                    slot_ric, inizio_ric, fine_ric, oggi, esclusioni_ric
                 ),
                 args.per_materia,
                 "docente",

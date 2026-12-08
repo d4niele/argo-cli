@@ -95,6 +95,16 @@ Combinabili tra loro:
 python3 argo_cli.py --promemoria --bacheca --assenze --note
 ```
 
+Per vedere solo i ricevimenti di un docente usa `--docente` (cognome, nome e
+cognome o una sola parola, maiuscole indifferenti). Attiva da solo
+`--ricevimenti`, filtra sia i colloqui prenotati sia gli slot disponibili e
+mostra tutti gli slot del docente, anche se hai già un colloquio con lui. Le
+altre sezioni non vengono filtrate:
+
+```bash
+python3 argo_cli.py --docente Rossi --no-promemoria
+```
+
 I ricevimenti sono **sola lettura**: la CLI non prenota, modifica o annulla
 colloqui. Non arrivano con la dashboard: richiedono una chiamata in più
 (`ricevimento/load`); se questa fallisce la CLI lo segnala su stderr e mostra
