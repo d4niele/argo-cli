@@ -301,8 +301,14 @@ class TestRicevimenti(unittest.TestCase):
         ]
         voci = argo_cli.raccogli_ricevimenti_prenotati(prenotazioni, LUNEDI, DOMENICA)
         self.assertEqual(
-            voci, [(date(2026, 10, 7), "Rossi Anna", "15:00-17:00, Sede — prenotazione n. 11/15")]
+            voci, [(date(2026, 10, 7), "Rossi Anna", "15:00-17:00, Sede — sei l'11° di 15")]
         )
+
+    def test_sei_il(self):
+        for n, atteso in ((1, "sei il 1°"), (2, "sei il 2°"), (8, "sei l'8°"), (11, "sei l'11°"),
+                          (18, "sei il 18°"), (83, "sei l'83°")):
+            with self.subTest(n=n):
+                self.assertEqual(argo_cli._sei_il(n), atteso)
 
     def test_disponibili(self):
         slot = [

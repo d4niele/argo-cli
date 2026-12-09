@@ -482,6 +482,12 @@ def _descrivi_slot(slot) -> str:
     return testo.strip(", ") or "—"
 
 
+def _sei_il(n: int) -> str:
+    """"sei il 2°", ma "sei l'8°" e "sei l'11°" (ottavo, undicesimo...)."""
+    articolo = "l'" if str(n).startswith("8") or n == 11 else "il "
+    return f"sei {articolo}{n}°"
+
+
 def raccogli_ricevimenti_prenotati(
     prenotazioni: list, inizio: date, fine: date
 ) -> list[tuple[date, str, str]]:
@@ -496,9 +502,10 @@ def raccogli_ricevimenti_prenotati(
             continue
         testo = _descrivi_slot(slot)
         if p.prenotazione is not None and p.prenotazione.num_prenotazione is not None:
-            testo += f" — prenotazione n. {p.prenotazione.num_prenotazione}"
+            # Il numero di prenotazione è l'ordine in cui si è prenotato lo slot.
+            testo += f" — {_sei_il(p.prenotazione.num_prenotazione)}"
             if p.prenotazione.num_max is not None:
-                testo += f"/{p.prenotazione.num_max}"
+                testo += f" di {p.prenotazione.num_max}"
         voci.append((giorno, _nome_docente(p.docente or slot.docente), testo))
     return voci
 
